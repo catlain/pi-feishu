@@ -4,6 +4,7 @@
 
 import { getEffectiveConfig } from "@pi-atelier/shared-utils";
 import type { FeishuConfig } from "./types";
+import { DEFAULT_REMOTE_COMMAND_BLOCKLIST } from "./types";
 
 export const FEISHU_CONFIG_DEFAULTS: FeishuConfig = {
 	chatId: "",
@@ -22,6 +23,14 @@ export function getFeishuConfig(cwd?: string): FeishuConfig {
 	return {
 		...FEISHU_CONFIG_DEFAULTS,
 		...config,
-		whitelist: Array.isArray(config.whitelist) ? config.whitelist : [],
+	whitelist: Array.isArray(config.whitelist) ? config.whitelist : [],
+		remoteCommandBlocklist: Array.isArray(config.remoteCommandBlocklist)
+			? config.remoteCommandBlocklist.map((s) => normalizeCommandName(s))
+			: [...DEFAULT_REMOTE_COMMAND_BLOCKLIST],
 	};
+}
+
+/** 命令名规范化：去前置斜杠/空白、转小写（黑名单双侧同源比较用） */
+export function normalizeCommandName(raw: string): string {
+	return raw.trim().replace(/^\/+/, "").toLowerCase();
 }

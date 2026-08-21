@@ -50,18 +50,25 @@ export function injectPolledItems(
 	for (const c of commands) {
 		gatewayRoute(deps, c.parsed, now);
 	}
-	// 转交型：按目标会话合并注入
+	// 转交型：按目标会话合并注入（remote-command 决策单走 gatewayRoute，不合并）
 	for (const group of merged) {
-		const first = group.entries[0];
+		const plainEntries = group.entries.filter((e) => e.decision.kind !== "remote-command");
+		for (const entry of group.entries) {
+			if (entry.decision.kind === "remote-command") {
+				gatewayRoute(deps, entry.parsed, now);
+			}
+		}
+		if (plainEntries.length === 0) continue;
+		const first = plainEntries[0];
 		const target = deps.claims.find((e) => e.sessionId === group.targetSessionId);
 		if (!target) {
 			// 路由判定与注入之间 claim 可能下线：降级逐条走 gatewayRoute（会回复不在线列表）
-			for (const entry of group.entries) gatewayRoute(deps, entry.parsed, now);
+			for (const entry of plainEntries) gatewayRoute(deps, entry.parsed, now);
 			continue;
 		}
 		// awr 代答保留语义独立注入；普通转交合并为一条
 		const plain = [];
-		for (const entry of group.entries) {
+		for (const entry of plainEntries) {
 			if (entry.decision.kind === "transfer" && entry.decision.answerSpec) {
 				writeAnswerPending(deps, group.targetSessionId, entry.parsed.text, entry.decision.answerSpec, now);
 			} else {

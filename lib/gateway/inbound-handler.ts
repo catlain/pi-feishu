@@ -13,6 +13,8 @@ import type { PendingCommand } from "../pending";
 export interface InboundDeps {
 	chatId: string;
 	whitelist: string[];
+	/** 远程命令黑名单（config.remoteCommandBlocklist） */
+	blocklist: string[];
 	botOpenId: string | null;
 	reply: (text: string, anchorSessionId?: string) => void;
 	/** bot open_id 异步重取（未就绪时触发） */
@@ -54,6 +56,7 @@ export function createInboundHandler(deps: InboundDeps): InboundHandler {
 		return {
 			claims: liveClaims(),
 			whitelist: deps.whitelist,
+			blocklist: deps.blocklist,
 			writePending: (sessionId: string, d: PendingCommand) => writePendingFile(sessionId, d),
 			reply: deps.reply,
 		};

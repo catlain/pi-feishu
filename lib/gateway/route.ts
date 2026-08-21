@@ -4,7 +4,14 @@
  */
 
 import type { ClaimEntry } from "../types";
+import { DEFAULT_REMOTE_COMMAND_BLOCKLIST } from "../types";
 import { isWhitelisted, parseCommand } from "../events";
+import {
+	parseRemoteCommand,
+	isRemoteCommandBlocked,
+	buildRemoteCommandPending,
+	appendRemoteCmdTrace,
+} from "../remote-command";
 import type { PendingCommand } from "../pending";
 import { lookupAnchor } from "./anchors";
 
@@ -12,6 +19,8 @@ export interface GatewayRouteDeps {
 	/** 该群全部 claim（心跳判活由调用方或本函数完成） */
 	claims: ClaimEntry[];
 	whitelist: string[];
+	/** 远程命令黑名单（feishu.remoteCommandBlocklist，替换式）；缺省用默认表 */
+	blocklist?: string[];
 	/** 写入目标会话的 pending 文件 */
 	writePending: (sessionId: string, data: PendingCommand) => void;
 	/** 回复群消息 */
@@ -23,6 +32,7 @@ export type GatewayRouteAction =
 	| "ignored"          // 未 @bot / 自环 / 白名单拒绝 / 空文本
 	| "handled_list"     // list 由网关回复
 	| "routed"           // 写 pending + 回执
+	| "handled_blocked"   // 远程命令黑名单拦截（⛔ 回执，不写 pending）
 	| "not_found_reply"; // 目标不在线，网关回复在线列表
 
 /** 路由决策结果（纯决策，无副作用；WS 分流与 Poller 合并均复用此判定，T2.2）
@@ -31,8 +41,15 @@ export type GatewayRouteAction =
  * - ignored：不处理 */
 export type RouteResolution =
 	| { kind: "ignored" }
-	| { kind: "command"; reason: "list" | "not_found" | "ambiguous" }
-	| { kind: "transfer"; targetSessionId: string; targetSessionName: string; answerSpec?: string; commandText?: string };
+	| { kind: "command"; reason: "list" | "not_found" | "ambiguous" | "blocked"; name?: string; anchorOffline?: boolean }
+	| { kind: "transfer"; targetSessionId: string; targetSessionName: string; answerSpec?: string; commandText?: string }
+	| { kind: "remote-command"; targetSessionId: string; targetSessionName: string; name: string; args: string };
+/** not_found / ambiguous 时匹配的会话名（回执用，取首词） */
+function firstWord(text: string): string {
+	const t = text.trim();
+	const i = t.search(/\s/);
+	return i < 0 ? t : t.slice(0, i);
+}
 
 /** 路由判定（纯函数）：从 gatewayRoute 提取的决策核心，双处复用不新造规则 */
 export function resolveRoute(
@@ -43,7 +60,7 @@ export function resolveRoute(
 		text: string;
 		parentId?: string | null;
 	},
-	deps: Pick<GatewayRouteDeps, "claims" | "whitelist">,
+	deps: Pick<GatewayRouteDeps, "claims" | "whitelist"> & Partial<Pick<GatewayRouteDeps, "blocklist">>,
 ): RouteResolution {
 	if (parsed.isSelfMessage) return { kind: "ignored" };
 	if (!isWhitelisted(parsed.senderOpenId, deps.whitelist)) return { kind: "ignored" };
@@ -55,7 +72,20 @@ export function resolveRoute(
 		const anchorSid = lookupAnchor(parsed.parentId);
 		if (anchorSid) {
 			const target = deps.claims.find((e) => e.sessionId === anchorSid);
-			if (!target) return { kind: "command", reason: "not_found" };
+			if (!target) return { kind: "command", reason: "not_found", anchorOffline: true };
+			// 远程命令优先于 awr（/xxx 不是代答语法）
+			const rc = parseRemoteCommand(text);
+			if (rc) {
+				if (isRemoteCommandBlocked(rc.name, deps.blocklist ?? []))
+					return { kind: "command", reason: "blocked", name: rc.name };
+				return {
+					kind: "remote-command",
+					targetSessionId: target.sessionId,
+					targetSessionName: target.sessionName,
+					name: rc.name,
+					args: rc.args,
+				};
+			}
 			// awr 代答：answerSpec 提取（与名字路由同语法）
 			const answerMatch = /^(?:awr|answer|代答)\s+(.+)$/.exec(text);
 			if (answerMatch) {
@@ -71,6 +101,25 @@ export function resolveRoute(
 	if (!text) return { kind: "ignored" };
 
 	const live = deps.claims;
+
+	// 裸命令单会话：/xxx 开头且仅一个会话在线时免名字直达（spec 场景）
+	if (text.startsWith("/")) {
+		const rc = parseRemoteCommand(text);
+		if (rc) {
+			if (isRemoteCommandBlocked(rc.name, deps.blocklist ?? []))
+				return { kind: "command", reason: "blocked", name: rc.name };
+			if (live.length === 1) {
+				return {
+					kind: "remote-command",
+					targetSessionId: live[0].sessionId,
+					targetSessionName: live[0].sessionName,
+					name: rc.name,
+					args: rc.args,
+				};
+			}
+			// 多会话：首词当会话名尝试（/journal 风格解析前先按名字路由）
+		}
+	}
 
 	if (text === "list" || text === "list 会话") {
 		return { kind: "command", reason: "list" };
@@ -94,7 +143,108 @@ export function resolveRoute(
 	if (answerMatch) {
 		return { kind: "transfer", targetSessionId: target.sessionId, targetSessionName: target.sessionName, answerSpec: answerMatch[1].trim() };
 	}
+
+	// 目标命中后的远程命令派发（首词已解析为会话名，命令在 cmd.command）
+	const rc = parseRemoteCommand(cmd.command);
+	if (rc) {
+		if (isRemoteCommandBlocked(rc.name, deps.blocklist ?? []))
+			return { kind: "command", reason: "blocked", name: rc.name };
+		return {
+			kind: "remote-command",
+			targetSessionId: target.sessionId,
+			targetSessionName: target.sessionName,
+			name: rc.name,
+			args: rc.args,
+		};
+	}
 	return { kind: "transfer", targetSessionId: target.sessionId, targetSessionName: target.sessionName, commandText: cmd.command };
+}
+
+function applyResolution(
+	deps: GatewayRouteDeps,
+	parsed: { senderOpenId: string | null; text: string },
+	resolution: RouteResolution,
+	now: number,
+): GatewayRouteAction {
+	const blocklist = deps.blocklist ?? DEFAULT_REMOTE_COMMAND_BLOCKLIST;
+	switch (resolution.kind) {
+		case "ignored":
+			return "ignored";
+		case "command": {
+			if (resolution.reason === "list") {
+				const live = deps.claims;
+				deps.reply(
+					`[pi] 在线会话:\n${live.map((e) => `- ${e.sessionName}`).join("\n") || "-（无）"}`,
+				);
+				return "handled_list";
+			}
+			if (resolution.reason === "blocked") {
+				appendRemoteCmdTrace("gateway-blocked", {
+					name: resolution.name,
+					sender: parsed.senderOpenId,
+				});
+				deps.reply(
+					`⛔ /${resolution.name} 已被远程命令黑名单阻止（可配 settings.json feishu.remoteCommandBlocklist）`,
+				);
+				return "handled_blocked";
+			}
+			const live = deps.claims;
+			if (resolution.reason === "ambiguous") {
+				deps.reply(
+					`[pi] "${firstWord(parsed.text)}" 匹配到多个会话，请用完整名或更长前缀:\n${live.map((e) => `- ${e.sessionName}`).join("\n")}`,
+				);
+				return "not_found_reply";
+			}
+			deps.reply(
+				resolution.anchorOffline
+					? `[pi] 该会话已离线。当前在线:\n${live.map((e) => `- ${e.sessionName}`).join("\n") || "-（无）"}`
+					: `[pi] 会话 "${firstWord(parsed.text)}" 不在线。当前在线:\n${live.map((e) => `- ${e.sessionName}`).join("\n") || "-（无）"}`,
+			);
+			return "not_found_reply";
+		}
+		case "remote-command": {
+			const rc = parseRemoteCommand(`/${resolution.name} ${resolution.args}`)!;
+			const pending = buildRemoteCommandPending(rc, parsed.senderOpenId ?? "unknown", now);
+			appendRemoteCmdTrace("gateway-dispatch", {
+				id: pending.id,
+				name: resolution.name,
+				target: resolution.targetSessionName,
+				sender: parsed.senderOpenId,
+			});
+			deps.writePending(resolution.targetSessionId, pending);
+			deps.reply(
+				`已转交 ${resolution.targetSessionName} 执行命令 /${resolution.name}`,
+				resolution.targetSessionId,
+			);
+			return "routed";
+		}
+		case "transfer": {
+			if (resolution.answerSpec !== undefined) {
+				const answerSpec = resolution.answerSpec;
+				deps.writePending(resolution.targetSessionId, {
+					command: parsed.text,
+					senderOpenId: parsed.senderOpenId ?? "unknown",
+					arrivedAt: now,
+					id: `pf-${now}-${Math.random().toString(36).slice(2, 8)}`,
+					kind: "ask-user-answer",
+					answerSpec,
+					// 单数字旧格式双写 answerIndex（过渡期兼容，读迁移即删）
+					...( /^\d+$/.test(answerSpec) ? { answerIndex: Number(answerSpec) } : {} ),
+				});
+				deps.reply(`已转交 ${resolution.targetSessionName} 代答 ${answerSpec}`, resolution.targetSessionId);
+			} else {
+				const commandText = resolution.commandText ?? parsed.text;
+				deps.writePending(resolution.targetSessionId, {
+					command: commandText || "（空指令，请继续）",
+					senderOpenId: parsed.senderOpenId ?? "unknown",
+					arrivedAt: now,
+					id: `pf-${now}-${Math.random().toString(36).slice(2, 8)}`,
+				});
+				deps.reply(`已转交 ${resolution.targetSessionName}`, resolution.targetSessionId);
+			}
+			return "routed";
+		}
+	}
 }
 
 /** 网关侧路由决策（复用 events.ts 原语，会话侧 routeInbound 的网关版） */
@@ -110,115 +260,6 @@ export function gatewayRoute(
 	},
 	now: number = Date.now(),
 ): GatewayRouteAction {
-	if (parsed.isSelfMessage) return "ignored";
-	if (!isWhitelisted(parsed.senderOpenId, deps.whitelist)) return "ignored";
-
-	const text = parsed.text.trim();
-
-	// ── 引用回复路由优先（D3）：免 @ 免名字直达 ──
-	if (parsed.parentId) {
-		const anchorSid = lookupAnchor(parsed.parentId);
-		if (anchorSid) {
-			// 判活联合判断（D2）：锚点管归属，claim 表管谁在线可路由
-			const target = deps.claims.find((e) => e.sessionId === anchorSid);
-			if (!target) {
-				deps.reply(
-					`[pi] 该会话已离线。当前在线:\n${deps.claims.map((e) => `- ${e.sessionName}`).join("\n") || "-（无）"}`,
-				);
-				return "not_found_reply";
-			}
-			// awr 代答在引用路由下同样直达（D5）；扩展语法：awr <答案串>（多题逗号、多选|、自定义=）
-			const answerMatch = /^(?:awr|answer|代答)\s+(.+)$/.exec(text);
-			if (answerMatch) {
-				const answerSpec = answerMatch[1].trim();
-				deps.writePending(anchorSid, {
-					command: text,
-					senderOpenId: parsed.senderOpenId ?? "unknown",
-					arrivedAt: now,
-					id: `pf-${now}-${Math.random().toString(36).slice(2, 8)}`,
-					kind: "ask-user-answer",
-					answerSpec,
-					// 单数字旧格式双写 answerIndex（过渡期兼容，读迁移即删）
-					...( /^\d+$/.test(answerSpec) ? { answerIndex: Number(answerSpec) } : {} ),
-				});
-				deps.reply(`已转交 ${target.sessionName} 代答 ${answerSpec}`, anchorSid);
-				return "routed";
-			}
-			deps.writePending(anchorSid, {
-				command: text || "（空指令，请继续）",
-				senderOpenId: parsed.senderOpenId ?? "unknown",
-				arrivedAt: now,
-				id: `pf-${now}-${Math.random().toString(36).slice(2, 8)}`,
-			});
-			deps.reply(`已转交 ${target.sessionName}`, anchorSid);
-			return "routed";
-		}
-		// 未命中的引用消息：仅当明确 @bot 才走名字路由，否则静默忽略
-		if (!parsed.mentionedBot) return "ignored";
-	}
-
-	if (!parsed.mentionedBot) return "ignored";
-
-	if (!text) return "ignored";
-
-	const live = deps.claims;
-
-	if (text === "list" || text === "list 会话") {
-		deps.reply(
-			`[pi] 在线会话:\n${live.map((e) => `- ${e.sessionName}`).join("\n") || "-（无）"}`,
-		);
-		return "handled_list";
-	}
-
-	const cmd = parseCommand(text);
-	if (!cmd) return "ignored";
-
-	// 精确匹配 → 唯一前缀匹配（会话名都带随机后缀，输裸名即可命中）
-	let target = live.find((e) => e.sessionName === cmd.sessionName);
-	if (!target) {
-		const candidates = live.filter(
-			(e) => e.sessionName.startsWith(`${cmd.sessionName}-`),
-		);
-		if (candidates.length === 1) target = candidates[0];
-		else if (candidates.length > 1) {
-			deps.reply(
-				`[pi] "${cmd.sessionName}" 匹配到多个会话，请用完整名或更长前缀:\n${candidates.map((e) => `- ${e.sessionName}`).join("\n")}`,
-			);
-			return "not_found_reply";
-		}
-	}
-	if (!target) {
-		deps.reply(
-			`[pi] 会话 "${cmd.sessionName}" 不在线。当前在线:\n${live.map((e) => `- ${e.sessionName}`).join("\n") || "-（无）"}`,
-		);
-		return "not_found_reply";
-	}
-
-	// awr <答案串> / answer <答案串> / 代答 <答案串>：ask-user 问卷代答（会话侧程序化回填，不注入文本）
-	// 答案串按题序逗号分隔：单选=选项号；多选=N|M；自定义==文本；单数字向后兼容旧语法
-	const answerMatch = /^(?:awr|answer|代答)\s+(.+)$/.exec(cmd.command);
-	if (answerMatch) {
-		const answerSpec = answerMatch[1].trim();
-		deps.writePending(target.sessionId, {
-			command: cmd.command,
-			senderOpenId: parsed.senderOpenId ?? "unknown",
-			arrivedAt: now,
-			id: `pf-${now}-${Math.random().toString(36).slice(2, 8)}`,
-			kind: "ask-user-answer",
-			answerSpec,
-			// 单数字旧格式双写 answerIndex（过渡期兼容，读迁移即删）
-			...( /^\d+$/.test(answerSpec) ? { answerIndex: Number(answerSpec) } : {} ),
-		});
-		deps.reply(`已转交 ${target.sessionName} 代答 ${answerSpec}`, target.sessionId);
-		return "routed";
-	}
-
-	deps.writePending(target.sessionId, {
-		command: cmd.command || "（空指令，请继续）",
-		senderOpenId: parsed.senderOpenId ?? "unknown",
-		arrivedAt: now,
-		id: `pf-${now}-${Math.random().toString(36).slice(2, 8)}`,
-	});
-	deps.reply(`已转交 ${target.sessionName}`, target.sessionId);
-	return "routed";
+	const resolution = resolveRoute(parsed, deps);
+	return applyResolution(deps, { senderOpenId: parsed.senderOpenId, text: parsed.text }, resolution, now);
 }

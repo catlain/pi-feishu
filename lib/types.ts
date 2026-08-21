@@ -12,7 +12,23 @@ export interface FeishuConfig {
 	/** 飞书自建应用凭证（主配置方式，与其他包配置项风格一致） */
 	appId?: string;
 	appSecret?: string;
+	/** 远程命令黑名单（替换式覆盖默认 10 项；命令名不带斜杠、小写） */
+	remoteCommandBlocklist?: string[];
 }
+
+/** 远程命令默认黑名单（D3）：破坏遥控链路 + 认证/宿主配置类命令 */
+export const DEFAULT_REMOTE_COMMAND_BLOCKLIST: string[] = [
+	"new",
+	"feishu-gateway",
+	"feishu-follow",
+	"feishu-name",
+	"login",
+	"logout",
+	"restart-runtime",
+	"settings-protect",
+	"subagent-model",
+	"settings",
+];
 
 export interface ClaimEntry {
 	sessionId: string;

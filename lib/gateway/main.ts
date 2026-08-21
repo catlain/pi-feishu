@@ -107,6 +107,7 @@ async function main(): Promise<void> {
 	const inbound = createInboundHandler({
 		chatId: config.chatId,
 		whitelist: config.whitelist,
+		blocklist: config.remoteCommandBlocklist ?? [],
 		botOpenId,
 		reply: (text, anchorSessionId) => void reply(text, anchorSessionId),
 		refetchBotOpenId: fetchBotOpenId,
