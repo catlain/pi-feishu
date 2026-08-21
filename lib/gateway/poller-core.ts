@@ -67,7 +67,8 @@ export function filterByWatermark(
 ): FilteredItems {
 	const fresh = items.filter((it) => {
 		if (it.deleted) return false; // 已撤回/系统消息
-		if (it.sender?.sender_type === "app") return true; // bot 自消息也要消费水位，注入侧过滤
+		// bot 自消息：同样参与水位过滤与推进（否则旧自消息每轮判新、水位冻结）；
+		// 消费后由注入侧 isSelfMessage 过滤，不进入路由
 		if (!prev) return true; // 无水位（首启/损坏回退）：时间窗重叠天然限定范围
 		if (typeof it.message_position === "string" && it.message_position !== "") {
 			return Number(it.message_position) > prev.position;

@@ -220,7 +220,7 @@ describe("injectPolledItems", () => {
 		expect(d.replies[0]).toContain("合并 2 条");
 	});
 
-	it("WS 已处理过的 message_id 跳过（双通道幂等）", () => {
+	it("去重命中的 message_id 跳过（重复拉取防重）", () => {
 		const d = deps();
 		const shared = item({ body: { content: JSON.stringify({ text: "@_user_1 work a" }) } });
 		d.base.dedup.add(shared.message_id);

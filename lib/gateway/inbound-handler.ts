@@ -1,12 +1,12 @@
 /**
- * 网关入站处理闭包工厂（从 main.ts 提取）— WS 命令处理 + 分流判定 + 路由依赖组装
+ * 网关入站处理闭包工厂（从 main.ts 提取）— 单条消息处理入口 + 路由依赖组装
  * botOpenId 延迟就绪重试、观测日志均在此；poller-inject 复用 routeDeps。
  */
 
 import { readClaims, isAlive } from "../claim";
 import { writePending as writePendingFile } from "../pending";
 import { parseInboundEvent, isWhitelisted } from "../events";
-import { gatewayRoute, resolveRoute, type GatewayRouteDeps } from "./route";
+import { gatewayRoute, type GatewayRouteDeps } from "./route";
 import type { FeishuMessageEvent, ClaimEntry } from "../types";
 import type { PendingCommand } from "../pending";
 
@@ -24,8 +24,6 @@ export interface InboundDeps {
 
 export interface InboundHandler {
 	onMessage: (data: unknown) => void;
-	/** WS 分流判定（T2.1/T2.2）：命令类实时、消息类丢弃等拉取 */
-	isCommandEvent: (data: unknown) => boolean;
 	/** 组装路由依赖（每次调用重读 claims 判活） */
 	routeDeps: () => GatewayRouteDeps;
 	/** 当前 botOpenId（poller 注入用） */
@@ -62,18 +60,6 @@ export function createInboundHandler(deps: InboundDeps): InboundHandler {
 		};
 	}
 
-	function isCommandEvent(data: unknown): boolean {
-		const id = botOpenId ? botOpenId : null;
-		if (!id) return true; // botId 未就绪不拦截（交给 onMessage 的降级逻辑）
-		try {
-			const parsed = parseInboundEvent(data as FeishuMessageEvent, id);
-			if (parsed.chatId !== deps.chatId) return false; // 其他群的消息也丢弃
-			return resolveRoute(parsed, { claims: liveClaims(), whitelist: deps.whitelist }).kind === "command";
-		} catch {
-			return false;
-		}
-	}
-
 	function onMessage(data: unknown): void {
 		const id = ensureBotId();
 		if (!id) return;
@@ -100,5 +86,5 @@ export function createInboundHandler(deps: InboundDeps): InboundHandler {
 		}
 	}
 
-	return { onMessage, isCommandEvent, routeDeps, getBotOpenId: () => botOpenId };
+	return { onMessage, routeDeps, getBotOpenId: () => botOpenId };
 }

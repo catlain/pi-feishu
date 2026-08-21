@@ -21,7 +21,6 @@ import { initAnchors, recordAnchor } from "./anchors";
 import { createInboundHandler } from "./inbound-handler";
 import { startGatewayOutbox } from "./outbox-drainer";
 import { readLock, writeLock, clearLock, isProcessAlive } from "./lifecycle";
-import { WsKeeper } from "./ws-keeper";
 import { startPoller } from "./poller";
 import { MessageIdDedup, readWatermark, watermarkPath } from "./poller-core";
 import { injectPolledItems } from "./poller-inject";
@@ -114,18 +113,8 @@ async function main(): Promise<void> {
 		log,
 	});
 
-	// ── 唯一 WS 连接（断线自愈由 SDK 内置重连负责；只处理命令类事件，T2.1）──
-	// 双键去重集合（D5）：WS 与 Poller 共用 message_id
+	// messageId 去重集合（D3：单通道下的防重保险——水位回退重拉/手动重放拦截）
 	const dedup = new MessageIdDedup();
-	const keeper = new WsKeeper(sdk, {
-		credentials,
-		onMessage: inbound.onMessage,
-		reply: (text) => reply(text),
-		log,
-		filter: inbound.isCommandEvent,
-		dedup,
-	});
-	await keeper.start();
 
 	if (process.env.FEISHU_EXPERIMENT_NO_OUTBOUND === "1") {
 		log("⚠️ 实验模式：全部出站钉死（reply 已抑制 + outbox-drainer 不启动），堆积只记日志");

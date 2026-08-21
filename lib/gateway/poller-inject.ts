@@ -12,7 +12,7 @@ export interface PollerInjectDeps extends GatewayRouteDeps {
 	/** bot open_id（@bot 检测） */
 	botOpenId: string;
 	chatId: string;
-	/** 双键去重（与 WS 共用） */
+	/** messageId 去重（单通道防重保险，D3） */
 	dedup: MessageIdDedup;
 	/** 写 pending（与 GatewayRouteDeps.writePending 相同签名） */
 	writePending: (sessionId: string, data: PendingCommand) => void;
@@ -22,7 +22,7 @@ export interface PollerInjectDeps extends GatewayRouteDeps {
 
 /**
  * 拉取消息批处理（T1.3）：
- * - message_id 去重（WS 已处理的命令跳过）
+ * - message_id 去重（重复拉取防重保险）
  * - bot 自消息/其他群跳过
  * - 命令类逐条独立路由（gatewayRoute）
  * - 转交型按目标会话分组合并（文本换行拼接 + 条数标注；awr 代答保留语义独立注入）
@@ -36,7 +36,7 @@ export function injectPolledItems(
 	for (const item of items) {
 		if (item.chat_id !== deps.chatId) continue;
 		if (deps.dedup.has(item.message_id)) {
-			deps.log(`拉取跳过（WS 已处理）: ${item.message_id}`);
+			deps.log(`拉取跳过（去重命中）: ${item.message_id}`);
 			continue;
 		}
 		deps.dedup.add(item.message_id);
