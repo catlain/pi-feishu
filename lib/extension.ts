@@ -105,7 +105,11 @@ export const createFeishuExtension: ExtensionFactory = (pi) => {
 	// ── 网关生命周期命令（实现在 lib/gateway/commands.ts） ──
 	pi.registerCommand("feishu-gateway", {
 		description:
-			"管理飞书网关进程。用法: /feishu-gateway on|off|status|interval <秒>",
+			"管理飞书网关进程。子命令：\n" +
+				"  /feishu-gateway on        启动网关（需飞书凭证）\n" +
+				"  /feishu-gateway off       停止网关\n" +
+				"  /feishu-gateway status    查看运行状态/轮询间隔/follow 会话\n" +
+				"  /feishu-gateway interval <秒>  设轮询间隔（10~600，热生效、重启保持）",
 		handler: async (args: string, ctx: CommandCtx) => {
 			const trimmed = args.trim();
 			const [sub, ...rest] = trimmed.split(/\s+/);

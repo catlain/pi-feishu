@@ -127,7 +127,7 @@ export function gatewayStatus(
 	const wm = readWatermark(watermarkPath(path.dirname(GATEWAY_LOG_PATH)));
 	ctx.ui.notify(
 		`网关状态: ${running ? `✅ 运行中（PID ${lock?.pid}）` : "未运行"}\n` +
-			`轮询: 间隔 ${getPollIntervalSec(os.homedir())}s、水位 ${wm ? `pos=${wm.position}（${new Date(wm.createTimeMs).toLocaleString()}）` : "无（首启用时间窗重叠）"}\n` +
+			`轮询: 间隔 ${getPollIntervalSec(os.homedir())}s（改：/feishu-gateway interval <秒>，热生效）、水位 ${wm ? `pos=${wm.position}（${new Date(wm.createTimeMs).toLocaleString()}）` : "无（首启用时间窗重叠）"}\n` +
 			`follow 会话:\n${claims
 				.map((e) => {
 					const age = Math.round(
