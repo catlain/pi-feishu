@@ -14,6 +14,7 @@ import {
 import { appendOutbox } from "./outbox";
 import { parseAnswerSpec } from "./answer-spec";
 import { askUserApi } from "./ask-user-api";
+import type { NotifyBridge } from "./notify-bridge";
 
 /** isIdle 安全调用（ctx 可能随会话销毁失效） */
 export function safeIsIdle(ctx: unknown): boolean {
@@ -34,6 +35,8 @@ export interface HandlerState {
 	appendOutboxFn: (typeof appendOutbox) | null;
 	/** 是否处于 follow（激活）状态 */
 	active: () => boolean;
+	/** notify 桥（远程命令窗口内 notify 转发飞书） */
+	notifyBridge?: NotifyBridge;
 }
 
 export interface BroadcastLike {

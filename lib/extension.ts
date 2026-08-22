@@ -16,6 +16,7 @@ import {
 	handleAskUserPrompt,
 	type HandlerState,
 } from "./handlers";
+import { NotifyBridge } from "./notify-bridge";
 
 export const createFeishuExtension: ExtensionFactory = (pi) => {
 	const config = getFeishuConfig(process.cwd());
@@ -44,6 +45,13 @@ export const createFeishuExtension: ExtensionFactory = (pi) => {
 		liveCtx: () => liveCtx,
 		appendOutboxFn: appendOutbox,
 		active: () => follow.followed() && outboundActive,
+		notifyBridge: new NotifyBridge({
+			append: (sessionId, msg) => appendOutbox(sessionId, msg as any),
+			getSelfSessionId: () => process.env.PI_SESSION_ID ?? "",
+			getSessionName: () => follow.sessionName(),
+			isActive: () => follow.followed() && outboundActive,
+			log,
+		}),
 	};
 
 	const follow = createFollowController(pi, {
@@ -59,6 +67,8 @@ export const createFeishuExtension: ExtensionFactory = (pi) => {
 	// ── 事件 ctx 跟踪（isIdle 用） ──
 	const trackCtx = (_e: unknown, ctx: ExtensionContext) => {
 		liveCtx = ctx;
+		// session_start/事件时重挂 notify 桥（reload/restart 自动重建，防重复包裹）
+		state.notifyBridge?.attach(ctx);
 	};
 	pi.on("agent_start", trackCtx);
 	pi.on("message_end", trackCtx);

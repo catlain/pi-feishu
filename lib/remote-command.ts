@@ -144,6 +144,7 @@ export async function dispatchRemoteCommand(
 	// 常规通道：sendUserMessage + expandPromptTemplates（pi 0.84.2+）
 	appendRemoteCmdTrace("dispatch-exec", { id: pending.id, name, via: "sendUserMessage" });
 	try {
+		state.notifyBridge?.startWindow();
 		await pi.sendUserMessage(full, { expandPromptTemplates: true } as never);
 		log(`[pi-feishu] 远程命令已执行: /${name}`);
 		replyReceipt(state, "✅ 已执行");
@@ -151,5 +152,7 @@ export async function dispatchRemoteCommand(
 		const msg = e instanceof Error ? e.message : String(e);
 		appendRemoteCmdTrace("dispatch-error", { id: pending.id, name, error: msg });
 		replyReceipt(state, `❌ 执行失败: ${msg.slice(0, 120)}`);
+	} finally {
+		state.notifyBridge?.endWindow();
 	}
 }
