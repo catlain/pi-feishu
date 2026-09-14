@@ -20,6 +20,8 @@ vi.mock("../lib/claim", async (importOriginal) => {
 		...mod,
 		getChatClaims: (chatId: string) => mod.getChatClaims(chatId, claimPath),
 		addClaim: (chatId: string, entry: unknown) => mod.addClaim(chatId, entry as never, claimPath),
+		// isNameTaken 默认走 CLAIM_PATH，同样重定向到临时文件
+		isNameTaken: (chatId: string, name: string, self: string) => mod.isNameTaken(chatId, name, self, claimPath),
 	};
 });
 

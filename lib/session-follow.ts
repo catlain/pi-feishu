@@ -5,7 +5,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import * as path from "node:path";
 import type { FeishuConfig } from "./types";
-import { removeClaim, touchHeartbeat, getChatClaims, addClaim, isAlive } from "./claim";
+import { removeClaim, touchHeartbeat, getChatClaims, addClaim, isNameTaken } from "./claim";
 import { registerClaim } from "./claim-register";
 import { consumePending, clearPending } from "./pending";
 import { dispatchPending } from "./pending-dispatch";
@@ -132,11 +132,8 @@ export function createFollowController(
 			return;
 		}
 		const selfSessionId = deps.getSelfSessionId();
-		// 冲突检测只看存活会话：离线条目不阻塞改名（gateway-claim-gc D4）
-		const conflict = getChatClaims(config.chatId).some(
-			(e) => e.sessionName === name && e.sessionId !== selfSessionId && isAlive(e),
-		);
-		if (conflict) {
+		// 冲突检测只看存活会话：离线条目不阻塞改名（gateway-claim-gc D4），谓词统一走 isNameTaken
+		if (isNameTaken(config.chatId, name, selfSessionId)) {
 			ctx.ui.notify(`会话名 "${name}" 已被占用`, "warning");
 			return;
 		}

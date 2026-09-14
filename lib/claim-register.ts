@@ -6,6 +6,7 @@ import {
 	addClaim,
 	getChatClaims,
 	isAlive,
+	isNameTaken,
 } from "./claim";
 import { generateSessionName } from "./naming";
 
@@ -16,20 +17,18 @@ export function registerClaim(
 	selfSessionId: string,
 	desired: string,
 ): string {
-	const register = (name: string): string => {
-		// 名字占用检测只看存活会话：离线（心跳超 TTL）条目不阻塞复用
+	// 名字占用检测只看存活会话：离线（心跳超 TTL）条目不阻塞复用
+	const resolveName = (name: string): string => {
 		const taken = getChatClaims(chatId)
 			.filter((e) => e.sessionId !== selfSessionId && isAlive(e))
 			.map((e) => e.sessionName);
 		return generateSessionName(name, taken);
 	};
-	let name = register(desired);
+	let name = resolveName(desired);
 	addClaim(chatId, { sessionId: selfSessionId, sessionName: name, claimedAt: Date.now(), heartbeat: Date.now() });
-	const rival = getChatClaims(chatId).find(
-		(e) => e.sessionId !== selfSessionId && e.sessionName === name && isAlive(e),
-	);
-	if (rival) {
-		name = register(name);
+	// 写后校验：活对头抢到了同名 → 让位追加后缀
+	if (isNameTaken(chatId, name, selfSessionId)) {
+		name = resolveName(name);
 		addClaim(chatId, { sessionId: selfSessionId, sessionName: name, claimedAt: Date.now(), heartbeat: Date.now() });
 	}
 	return name;

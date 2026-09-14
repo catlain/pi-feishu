@@ -34,7 +34,8 @@ describe("startPoller onTick", () => {
 			intervalSec: 1,
 			onItems: () => {},
 			log: () => {},
-			sleep: () => (++sleeps === 1 ? Promise.resolve() : new Promise<void>(() => {})),
+			// 首拍立即返回触发第二拍；之后永挂冻结循环，由真实 50ms 等待凑足两拍
+		sleep: () => (++sleeps === 1 ? Promise.resolve() : new Promise<void>(() => {})),
 			now: () => NOW,
 			onTick: () => {
 				ticks++;

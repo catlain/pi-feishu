@@ -150,7 +150,8 @@ async function main(): Promise<void> {
 			injectPolledItems(items, { ...inbound.routeDeps(), botOpenId: id, chatId: config.chatId, dedup, log });
 		},
 		onTick: () => {
-			gcDeadClaims(config.chatId); // 每 tick 回收离线会话条目，异常静默容忍
+			const n = gcDeadClaims(config.chatId); // 每 tick 回收离线会话条目，异常静默容忍
+			if (n > 0) log(`claim GC 回收 ${n} 条离线会话条目`);
 		},
 		log,
 	});

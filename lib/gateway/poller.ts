@@ -53,7 +53,7 @@ export interface PollerDeps {
 	windowSec?: number;
 	/** 新消息处理回调（解析后逐条回调，合并策略由调用方决定） */
 	onItems: (items: PolledMessageItem[]) => void;
-	/** 每 tick 附加动作（如 claim GC）；异常静默容忍，不阻断拉取 */
+	/** 每 tick 附加动作（如 claim GC）；必须同步或自行捕获异常，异常静默容忍不阻断拉取 */
 	onTick?: () => void;
 	log: (msg: string) => void;
 	/** 测试注入时钟/停表 */

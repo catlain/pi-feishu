@@ -59,7 +59,22 @@ export function gcDeadClaims(
 	if (freshList.length === 0) delete fresh[chatId];
 	else fresh[chatId] = freshList;
 	write(fresh, filePath);
-	return dead.size;
+	return dead.size; // 快照中识别的死条目数（并发先删时实际删除数可能更小）
+}
+
+/**
+ * 名字是否被"他人+存活"会话占用（gateway-claim-gc D4：离线条目不阻塞复用）。
+ * registerClaim 与 rename 的冲突检测统一走这里，避免谓词三处重复。
+ */
+export function isNameTaken(
+	chatId: string,
+	name: string,
+	selfSessionId: string,
+	filePath = CLAIM_PATH,
+): boolean {
+	return getChatClaims(chatId, filePath).some(
+		(e) => e.sessionId !== selfSessionId && e.sessionName === name && isAlive(e),
+	);
 }
 
 /** 原子更新某会话的心跳（读-改-写整文件，tmp+rename） */
