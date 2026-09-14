@@ -9,6 +9,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { startPoller } from "../lib/gateway/poller";
 import { gcDeadClaims } from "../lib/claim";
+import { deadEntry, aliveEntry } from "./helpers/claim-fixtures";
 
 describe("startPoller onTick", () => {
 	it("每 tick 触发 onTick：死条目被回收、存活条目不丢；onTick 异常不阻断拉取", async () => {
@@ -18,10 +19,7 @@ describe("startPoller onTick", () => {
 		fs.writeFileSync(
 			claimPath,
 			JSON.stringify({
-				c1: [
-					{ sessionId: "dead1", sessionName: "a", claimedAt: 0, heartbeat: NOW - 61_000 },
-					{ sessionId: "live1", sessionName: "b", claimedAt: 1, heartbeat: NOW - 1000 },
-				],
+				c1: [deadEntry("dead1", "a", NOW), aliveEntry("live1", "b", NOW)],
 			}),
 		);
 		let ticks = 0;

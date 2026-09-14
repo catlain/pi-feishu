@@ -7,8 +7,8 @@ import { describe, expect, it, beforeEach, afterEach } from "vitest";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { ClaimEntry } from "../lib/types";
 import { addClaim, gcDeadClaims, getChatClaims, readClaims, touchHeartbeat, writeClaims } from "../lib/claim";
+import { deadEntry, aliveEntry } from "./helpers/claim-fixtures";
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "feishu-claim-gc-"));
 const claimPath = path.join(tmpDir, "claim.json");
@@ -24,18 +24,8 @@ afterEach(() => {
 
 describe("gcDeadClaims 垃圾回收", () => {
 	const NOW = 1_000_000;
-	const dead = (id: string, name: string): ClaimEntry => ({
-		sessionId: id,
-		sessionName: name,
-		claimedAt: NOW - 200_000,
-		heartbeat: NOW - 61_000,
-	});
-	const alive = (id: string, name: string, hb = NOW - 1000): ClaimEntry => ({
-		sessionId: id,
-		sessionName: name,
-		claimedAt: NOW - 10_000,
-		heartbeat: hb,
-	});
+	const dead = (id: string, name: string) => deadEntry(id, name, NOW);
+	const alive = (id: string, name: string, hb = NOW - 1000) => aliveEntry(id, name, NOW, hb);
 	const fixedClock = { now: () => NOW };
 
 	it("1.2 死条目被回收、存活条目与 heartbeat 不变、返回回收数量", () => {

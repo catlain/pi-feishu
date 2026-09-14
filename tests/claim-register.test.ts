@@ -26,6 +26,7 @@ vi.mock("../lib/claim", async (importOriginal) => {
 });
 
 import { addClaim, getChatClaims } from "../lib/claim";
+import { deadEntry, aliveEntry } from "./helpers/claim-fixtures";
 import { registerClaim } from "../lib/claim-register";
 import { createFollowController } from "../lib/session-follow";
 
@@ -38,18 +39,9 @@ vi.mock("../lib/naming", () => ({
 	},
 }));
 
-const ghost = (name: string) => ({
-	sessionId: "ghost-" + name,
-	sessionName: name,
-	claimedAt: Date.now() - 200_000,
-	heartbeat: Date.now() - 61_000, // 超 TTL → 离线
-});
-const live = (name: string) => ({
-	sessionId: "live-" + name,
-	sessionName: name,
-	claimedAt: Date.now(),
-	heartbeat: Date.now(),
-});
+// 统一用共享 fixture：deadEntry/aliveEntry（now 取当前时间）
+const ghost = (name: string) => deadEntry("ghost-" + name, name, Date.now());
+const live = (name: string) => aliveEntry("live-" + name, name, Date.now(), Date.now());
 
 beforeEach(() => {
 	fs.rmSync(claimPath, { force: true });
