@@ -16,6 +16,8 @@ import {
 	mergeTexts,
 	MessageIdDedup,
 } from "../lib/gateway/poller-core";
+import { startPoller } from "../lib/gateway/poller";
+import { gcDeadClaims } from "../lib/claim";
 import { parsePolledMessage, type PolledMessageItem } from "../lib/events";
 import { injectPolledItems } from "../lib/gateway/poller-inject";
 import {

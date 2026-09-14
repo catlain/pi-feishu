@@ -16,7 +16,7 @@ import * as path from "node:path";
 import * as os from "node:os";
 import { getFeishuConfig } from "../config";
 import { getCredentials } from "../credentials";
-import { GATEWAY_LOG_PATH } from "../claim";
+import { GATEWAY_LOG_PATH, gcDeadClaims } from "../claim";
 import { initAnchors, recordAnchor } from "./anchors";
 import { createInboundHandler } from "./inbound-handler";
 import { startGatewayOutbox } from "./outbox-drainer";
@@ -148,6 +148,9 @@ async function main(): Promise<void> {
 				throw new Error("botOpenId 未就绪（水位不推进，下轮重拉）");
 			}
 			injectPolledItems(items, { ...inbound.routeDeps(), botOpenId: id, chatId: config.chatId, dedup, log });
+		},
+		onTick: () => {
+			gcDeadClaims(config.chatId); // 每 tick 回收离线会话条目，异常静默容忍
 		},
 		log,
 	});

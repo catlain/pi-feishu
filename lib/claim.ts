@@ -26,6 +26,42 @@ export function isAlive(
 	return now - hb <= ttl;
 }
 
+/**
+ * GC：清理本 chatId 下 isAlive=false 的死条目，返回回收数量。
+ * 写回前重读文件 merge（diff 键 sessionId）：保留快照之后其他进程
+ * 新写入/更新的条目与其他 chat 键，仅应用"删除本 chat 死条目"差异；
+ * tmp+rename 原子写回，空 chat 删键（D3）。死条目不可复活（D2）。
+ */
+export function gcDeadClaims(
+	chatId: string,
+	filePath = CLAIM_PATH,
+	deps: {
+		now?: () => number;
+		read?: (p: string) => ClaimFile;
+		write?: (c: ClaimFile, p: string) => void;
+	} = {},
+): number {
+	const read = deps.read ?? readClaims;
+	const write = deps.write ?? writeClaims;
+	const now = deps.now ?? Date.now;
+	const snapshot = read(filePath);
+	const list = snapshot[chatId];
+	if (!list) return 0;
+	const dead = new Set(
+		list.filter((e) => !isAlive(e, now())).map((e) => e.sessionId),
+	);
+	if (dead.size === 0) return 0;
+	// 写回前重读：合并快照期间的并发写入，只删死 sessionId
+	const fresh = read(filePath);
+	const freshList = (fresh[chatId] ?? []).filter(
+		(e) => !dead.has(e.sessionId),
+	);
+	if (freshList.length === 0) delete fresh[chatId];
+	else fresh[chatId] = freshList;
+	write(fresh, filePath);
+	return dead.size;
+}
+
 /** 原子更新某会话的心跳（读-改-写整文件，tmp+rename） */
 export function touchHeartbeat(
 	chatId: string,

@@ -53,6 +53,8 @@ export interface PollerDeps {
 	windowSec?: number;
 	/** 新消息处理回调（解析后逐条回调，合并策略由调用方决定） */
 	onItems: (items: PolledMessageItem[]) => void;
+	/** 每 tick 附加动作（如 claim GC）；异常静默容忍，不阻断拉取 */
+	onTick?: () => void;
 	log: (msg: string) => void;
 	/** 测试注入时钟/停表 */
 	sleep?: (ms: number) => Promise<void>;
@@ -93,6 +95,13 @@ export function startPoller(deps: PollerDeps): { stop: () => void } {
 	}
 
 	async function tick(): Promise<void> {
+		if (deps.onTick) {
+			try {
+				deps.onTick();
+			} catch {
+				// GC 等附加动作异常静默容忍，下一拍重试
+			}
+		}
 		const wm = readWatermark(wmFile);
 		// 窗口：从水位时间起回看重叠窗（容忍索引滞后），end_time 留 60s 余量（D2）
 		const nowS = Math.floor(now() / 1000);
