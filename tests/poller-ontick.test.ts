@@ -41,7 +41,7 @@ describe("startPoller onTick", () => {
 					failOnce = false;
 					throw new Error("boom"); // 异常静默容忍（下一拍重试）
 				}
-				gcDeadClaims("c1", claimPath, { now: () => NOW });
+				gcDeadClaims("c1", claimPath, { now: () => NOW, graceMs: 0 });
 			},
 		});
 		await new Promise((r) => setTimeout(r, 50));
