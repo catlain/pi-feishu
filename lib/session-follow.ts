@@ -85,9 +85,15 @@ export function createFollowController(
 		clearPending(selfSessionId);
 
 		// 心跳：30s 更新 claim.heartbeat（事件循环层独立于 AI 回合）
+		// 事故修复（2026-09-25 心跳分裂）：touchHeartbeat 返回 false（claim 被 GC/删除）时
+		// 重走 registerClaim 自愈 + warn 日志——不再静默吞错让会话在无 claim 状态下发消息
 		heartbeatTimer = setInterval(() => {
 			try {
-				touchHeartbeat(config.chatId, selfSessionId);
+				const ok = touchHeartbeat(config.chatId, selfSessionId);
+				if (!ok && followed) {
+					sessionName = registerClaim(config.chatId, selfSessionId, sessionName);
+					deps.log(`[pi-feishu] 心跳自愈：claim 丢失已重注册（会话名: ${sessionName}）`);
+				}
 			} catch {
 				// claim 文件瞬时竞态可容忍，下一拍重试
 			}

@@ -16,7 +16,7 @@ import * as path from "node:path";
 import * as os from "node:os";
 import { getFeishuConfig } from "../config";
 import { getCredentials } from "../credentials";
-import { GATEWAY_LOG_PATH, gcDeadClaims } from "../claim";
+import { GATEWAY_LOG_PATH, gcDeadClaims, findClaimBySession } from "../claim";
 import { initAnchors, recordAnchor } from "./anchors";
 import { createInboundHandler } from "./inbound-handler";
 import { startGatewayOutbox } from "./outbox-drainer";
@@ -124,6 +124,8 @@ async function main(): Promise<void> {
 			config.chatId,
 			{
 				log: (msg) => log(msg),
+				// 心跳分裂告警接线（2026-09-25 事故）：outbox 活跃但 claim 无条目 → WARN
+				claimLookup: (sessionId) => findClaimBySession(sessionId) !== null,
 			},
 		);
 		log("outbox-drainer 已启动（重启重放：遗留条目将按 FIFO 补发，过期 ask-waiting 丢弃）");

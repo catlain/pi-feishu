@@ -7,7 +7,7 @@ import { describe, expect, it, beforeEach, afterEach } from "vitest";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { addClaim, gcDeadClaims, getChatClaims, readClaims, touchHeartbeat, writeClaims } from "../lib/claim";
+import { addClaim, gcDeadClaims, getChatClaims, readClaims, touchHeartbeat, writeClaims, GC_GRACE_MS } from "../lib/claim";
 import { deadEntry, aliveEntry } from "./helpers/claim-fixtures";
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "feishu-claim-gc-"));
@@ -31,7 +31,7 @@ describe("gcDeadClaims 垃圾回收", () => {
 	it("1.2 死条目被回收、存活条目与 heartbeat 不变、返回回收数量", () => {
 		addClaim("c1", dead("s1", "a"), claimPath);
 		addClaim("c1", alive("s2", "b", NOW - 54321), claimPath);
-		expect(gcDeadClaims("c1", claimPath, fixedClock)).toBe(1);
+		expect(gcDeadClaims("c1", claimPath, { ...fixedClock, graceMs: 0 })).toBe(1);
 		const list = getChatClaims("c1", claimPath);
 		expect(list).toHaveLength(1);
 		expect(list[0]).toEqual(alive("s2", "b", NOW - 54321));
@@ -39,7 +39,7 @@ describe("gcDeadClaims 垃圾回收", () => {
 
 	it("1.3 空 chat 键被删除，不留空数组", () => {
 		addClaim("c1", dead("s1", "a"), claimPath);
-		gcDeadClaims("c1", claimPath, fixedClock);
+		gcDeadClaims("c1", claimPath, { ...fixedClock, graceMs: 0 });
 		expect(readClaims(claimPath)).toEqual({});
 	});
 
@@ -47,10 +47,10 @@ describe("gcDeadClaims 垃圾回收", () => {
 		addClaim("c1", dead("s1", "a"), claimPath);
 		addClaim("c2", alive("s2", "b"), claimPath);
 		addClaim("c2", dead("s3", "c"), claimPath);
-		expect(gcDeadClaims("c1", claimPath, fixedClock)).toBe(1);
+		expect(gcDeadClaims("c1", claimPath, { ...fixedClock, graceMs: 0 })).toBe(1);
 		expect(getChatClaims("c2", claimPath)).toHaveLength(2);
 		// c2 无变化时再次 GC 本 chat，不动 c2
-		expect(gcDeadClaims("c2", claimPath, fixedClock)).toBe(1);
+		expect(gcDeadClaims("c2", claimPath, { ...fixedClock, graceMs: 0 })).toBe(1);
 		expect(getChatClaims("c2", claimPath).map((e) => e.sessionId)).toEqual(["s2"]);
 	});
 
@@ -67,7 +67,7 @@ describe("gcDeadClaims 垃圾回收", () => {
 			}
 			return readClaims(p);
 		};
-		expect(gcDeadClaims("c1", claimPath, { ...fixedClock, read })).toBe(1);
+		expect(gcDeadClaims("c1", claimPath, { ...fixedClock, read, graceMs: 0 })).toBe(1);
 		const ids = getChatClaims("c1", claimPath).map((e) => e.sessionId);
 		expect(ids).toEqual(["s9"]);
 	});
@@ -86,20 +86,39 @@ describe("gcDeadClaims 垃圾回收", () => {
 			}
 			return readClaims(p);
 		};
-		gcDeadClaims("c1", claimPath, { ...fixedClock, read });
+		gcDeadClaims("c1", claimPath, { ...fixedClock, read, graceMs: 0 });
 		expect(getChatClaims("c1", claimPath).find((e) => e.sessionId === "s2")!.heartbeat).toBe(777_777);
 	});
 
 	it("2.3 touchHeartbeat 不复活已删条目（D2）", () => {
 		addClaim("c1", dead("s1", "a"), claimPath);
-		gcDeadClaims("c1", claimPath, fixedClock);
+		gcDeadClaims("c1", claimPath, { ...fixedClock, graceMs: 0 });
 		expect(touchHeartbeat("c1", "s1", claimPath)).toBe(false);
 		expect(readClaims(claimPath)).toEqual({});
 	});
 
 	it("2.4 无快照键返回 0；活条目不被误删（边界：heartbeat 恰好 60s）", () => {
 		addClaim("c1", alive("s2", "b", NOW - 60_000), claimPath);
-		expect(gcDeadClaims("c1", claimPath, fixedClock)).toBe(0);
+		expect(gcDeadClaims("c1", claimPath, { ...fixedClock, graceMs: 0 })).toBe(0);
 		expect(getChatClaims("c1", claimPath)).toHaveLength(1);
+	});
+});
+
+describe("GC 宽限期（2026-09-25 心跳分裂事故修复）", () => {
+	const NOW = 1_000_000;
+	it("宽限内死条目（超 TTL 未超 5min）不被 GC——睡眠唤醒竞速防护", () => {
+		addClaim("c1", { sessionId: "s1", sessionName: "a", claimedAt: NOW - 400_000, heartbeat: NOW - 61_000 }, claimPath);
+		expect(gcDeadClaims("c1", claimPath, { now: () => NOW })).toBe(0);
+		expect(getChatClaims("c1", claimPath)).toHaveLength(1);
+	});
+	it("超宽限死条目被 GC（默认 graceMs）", () => {
+		addClaim("c1", { sessionId: "s1", sessionName: "a", claimedAt: NOW - 500_000, heartbeat: NOW - GC_GRACE_MS - 1_000 }, claimPath);
+		expect(gcDeadClaims("c1", claimPath, { now: () => NOW })).toBe(1);
+		expect(getChatClaims("c1", claimPath)).toHaveLength(0);
+	});
+	it("宽限内死条目仍 isAlive=false（仲裁语义不变，仅 GC 延迟）", async () => {
+		const { isAlive } = await import("../lib/claim");
+		const e = { sessionId: "s1", sessionName: "a", claimedAt: NOW - 400_000, heartbeat: NOW - 61_000 };
+		expect(isAlive(e, NOW)).toBe(false);
 	});
 });

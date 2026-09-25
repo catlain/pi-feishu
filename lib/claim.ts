@@ -17,6 +17,12 @@ export const GATEWAY_LOG_PATH = path.join(CLAIM_DIR, "gateway.log");
 /** 心跳判活：heartbeat 距今超过 TTL（默认 60s）视为离线 */
 export const HEARTBEAT_TTL_MS = 60_000;
 
+/** GC 宽限期：判活 TTL 不变，但 GC 只回收心跳距今超过宽限（默认 5min）的条目。
+ * 心跳分裂事故教训（2026-09-25）：睡眠→计时器冻结→判活 TTL 过期→GC 先于心跳自愈删除 claim
+ * →心跳不可自愈→出站 68 分钟无人知晓。宽限期让心跳自愈（session-follow 重走 registerClaim）
+ * 在 GC 之前赢得竞速（心跳间隔 30s，自愈窗口 5min >> 竞速窗口）。 */
+export const GC_GRACE_MS = 300_000;
+
 export function isAlive(
 	entry: ClaimEntry,
 	now: number = Date.now(),
@@ -27,7 +33,9 @@ export function isAlive(
 }
 
 /**
- * GC：清理本 chatId 下 isAlive=false 的死条目，返回回收数量。
+ * GC：清理本 chatId 下心跳距今超过宽限期（GC_GRACE_MS，默认 5min）的死条目，返回回收数量。
+ * 注意与 isAlive 语义分离：isAlive 仍按 60s TTL 判活（仲裁/主会话选择不变），
+ * GC 只在超过 5min 宽限后才物理删除（睡眠唤醒竞速防护，见 GC_GRACE_MS 注释）。
  * 写回前重读文件 merge（diff 键 sessionId）：保留快照之后其他进程
  * 新写入/更新的条目与其他 chat 键，仅应用"删除本 chat 死条目"差异；
  * tmp+rename 原子写回，空 chat 删键（D3）。死条目不可复活（D2）。
@@ -39,16 +47,21 @@ export function gcDeadClaims(
 		now?: () => number;
 		read?: (p: string) => ClaimFile;
 		write?: (c: ClaimFile, p: string) => void;
+		/** GC 宽限覆盖（测试用；缺省 GC_GRACE_MS） */
+		graceMs?: number;
 	} = {},
 ): number {
 	const read = deps.read ?? readClaims;
 	const write = deps.write ?? writeClaims;
 	const now = deps.now ?? Date.now;
+	const grace = deps.graceMs ?? GC_GRACE_MS;
 	const snapshot = read(filePath);
 	const list = snapshot[chatId];
 	if (!list) return 0;
 	const dead = new Set(
-		list.filter((e) => !isAlive(e, now())).map((e) => e.sessionId),
+		list.filter((e) => !isAlive(e, now()) && now() - (e.heartbeat ?? e.claimedAt) > grace).map(
+			(e) => e.sessionId,
+		),
 	);
 	if (dead.size === 0) return 0;
 	// 写回前重读：合并快照期间的并发写入，只删死 sessionId

@@ -86,15 +86,26 @@ async function sendEntry(
 	};
 }
 
-/** 扫描一轮全部 outbox 文件 */
+/** 扫描一轮全部 outbox 文件。
+ * 事故修复（2026-09-25 心跳分裂）：检测"outbox 活跃但 claim 无条目"打告警——
+ * 该状态=会话仍在出站但仲裁已失格（claim 被 GC/删除且自愈失败），68 分钟无人知晓的根源。
+ * 告警不阻断发送（仲裁判定在网关路由层，drainer 只负责出站），但每轮最多一条防刷屏。 */
 export async function drainAll(
 	deps: DrainerDeps,
 	dir?: string,
 	now: number = Date.now(),
+	claimLookup?: (sessionId: string) => boolean,
 ): Promise<number> {
 	let total = 0;
+	let orphanWarned = false;
 	for (const sessionId of listOutboxSessions(dir)) {
 		try {
+			if (claimLookup && !claimLookup(sessionId) && !orphanWarned) {
+				deps.log(
+					`[outbox][WARN] 会话 ${sessionId} 有待发条目但 claim 无此条目（心跳失格未自愈？消息将以无主身份发送）`,
+				);
+				orphanWarned = true;
+			}
 			total += await drainSession(sessionId, deps, dir, now);
 		} catch (err) {
 			deps.log(`[outbox] ${sessionId} 处理异常: ${err instanceof Error ? err.message : String(err)}`);
@@ -130,33 +141,53 @@ export function startGatewayOutbox(
 		/** 任一发送成功回调（出站观测水位接线，diag 快照用） */
 		onSent?: () => void;
 		log: (msg: string) => void;
+		/** claim 存在性检查（心跳分裂告警接线，缺省不检测） */
+		claimLookup?: (sessionId: string) => boolean;
 	},
 	intervalMs = 2000,
+	dir?: string,
 ): () => void {
-	return startOutboxDrainer(
+	const claimLookup = deps.claimLookup;
+	const drainOnce = () => drainAll(
 		{
-			sendEntry: async (_entry, text) => {
-				try {
-					const res = (await client.im.message.create({
-						data: {
-							receive_id: chatId,
-							content: JSON.stringify({ text }),
-							msg_type: "text",
-						},
-						params: { receive_id_type: "chat_id" },
-					})) as unknown as { code?: number; data?: { message_id?: string } };
-					if (res.code !== 0 && res.code !== undefined) {
-						return { sent: false, error: `code=${res.code}` };
-					}
-					return { sent: true, messageId: res.data?.message_id };
-				} catch (err) {
-					return { sent: false, error: err instanceof Error ? err.message : String(err) };
-				}
-			},
+			sendEntry: makeSender(client, chatId, deps),
 			recordAnchor,
 			onSent: deps.onSent,
 			log: deps.log,
 		},
-		intervalMs,
+		dir,
+		Date.now(),
+		claimLookup,
 	);
+	const timer = setInterval(() => {
+		void drainOnce().catch(() => {});
+	}, intervalMs);
+	if (typeof timer === "object" && "unref" in timer) timer.unref();
+	return () => clearInterval(timer);
+}
+
+/** 统一发送入口构造（startGatewayOutbox 内部拆分，行为不变） */
+function makeSender(
+	client: GatewayClientLike,
+	chatId: string,
+	deps: { onSent?: () => void; log: (msg: string) => void },
+): DrainerDeps["sendEntry"] {
+	return (async (_entry: OutboxEntry, text: string) => {
+		try {
+			const res = (await client.im.message.create({
+				data: {
+					receive_id: chatId,
+					content: JSON.stringify({ text }),
+					msg_type: "text",
+				},
+				params: { receive_id_type: "chat_id" },
+			})) as unknown as { code?: number; data?: { message_id?: string } };
+			if (res.code !== 0 && res.code !== undefined) {
+				return { sent: false, error: `code=${res.code}` };
+			}
+			return { sent: true, messageId: res.data?.message_id };
+		} catch (err) {
+			return { sent: false, error: err instanceof Error ? err.message : String(err) };
+		}
+	}) as DrainerDeps["sendEntry"];
 }
