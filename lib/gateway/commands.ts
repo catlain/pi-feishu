@@ -1,8 +1,11 @@
 /**
  * 网关生命周期命令 — /feishu-gateway on|off|status 的实现（极简版）
  *
- * on：只负责拉起网关进程（不管竞态、不管单例锁——off 会全量清理）。
- * off：扫描并杀掉所有飞书网关进程（含历史残留的多实例）。
+ * on：幂等预检——锁有效时提示已运行（含 PID/启动时长）并直接返回，不重复拉起；
+ *     预检漏过的竞态窗口由网关进程侧单例护栏兜底（main.ts 读锁拒绝启动）。
+ * off：默认锁快路径（读锁 → 杀单 pid → 清锁，毫秒级无子进程派生）；
+ *     --force 深度扫描全杀（含历史残留多实例，刻意不读锁——错误恢复不依赖
+ *     可能已损坏的状态）。
  */
 
 import * as fs from "node:fs";
@@ -10,7 +13,7 @@ import * as path from "node:path";
 import * as childProcess from "node:child_process";
 import type { ClaimEntry } from "../types";
 import { isAlive, GATEWAY_LOG_PATH } from "../claim";
-import { readLock, isLockValid } from "./lifecycle";
+import { readLock, isLockValid, clearLock, isProcessAlive } from "./lifecycle";
 import {
 	validateIntervalSec,
 	getPollIntervalSec,
@@ -63,12 +66,34 @@ function findGatewayPids(): number[] {
 	}
 }
 
+/** 相对启动时长（on 预检展示；readLock 对缺 startedAt 的历史锁兜底 Date.now()，极端时显示「刚刚」） */
+function formatUptime(startedAt: number): string {
+	const sec = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+	if (sec < 60) return "刚刚";
+	const min = Math.floor(sec / 60);
+	if (min < 60) return `${min} 分钟前`;
+	const hr = Math.floor(min / 60);
+	if (hr < 24) return `${hr} 小时前`;
+	return `${Math.floor(hr / 24)} 天前`;
+}
+
 export function gatewayOn(
 	ctx: GatewayCommandCtx,
 	hasCredentials: boolean,
 ): void {
 	if (!hasCredentials) {
 		ctx.ui.notify("⚠️ 缺少飞书凭证，无法启动网关", "warning");
+		return;
+	}
+	// 幂等预检：锁有效 → 已有网关在跑，维持现状不重复拉起（D1）。
+	// 读锁而非进程扫描：on 是幂等查询，~1ms 文件读在正常态信息已够，
+	// 扫描 ~200ms 且 execSync 冻结会话事件循环，不为 1% 锁失效场景付 100% 成本。
+	const lock = readLock();
+	if (lock && isProcessAlive(lock.pid)) {
+		ctx.ui.notify(
+			`网关已在运行（PID ${lock.pid}，启动于 ${formatUptime(lock.startedAt)}），维持现状`,
+			"info",
+		);
 		return;
 	}
 	// 派生 detach 孤儿进程：直接跑 bin 启动器（node + jiti）。
@@ -95,27 +120,47 @@ export function gatewayOn(
 	ctx.ui.notify(`✅ 网关已启动（PID ${child.pid}），日志: ${GATEWAY_LOG_PATH}`, "info");
 }
 
-export function gatewayOff(ctx: GatewayCommandCtx): void {
-	const pids = findGatewayPids();
-	if (pids.length === 0) {
-		ctx.ui.notify("网关未运行", "info");
+export function gatewayOff(ctx: GatewayCommandCtx, force = false): void {
+	if (force) {
+		// --force 深度扫描兜底（D3）：不读锁——锁可能已损坏/被覆盖，
+		// 这是幽灵进程（竞态双开/锁外残留）唯一收场手段。
+		const pids = findGatewayPids();
+		const killed: number[] = [];
+		for (const pid of pids) {
+			try {
+				process.kill(pid);
+				killed.push(pid);
+			} catch {
+				// 已死或无权限，跳过
+			}
+		}
+		clearLock();
+		ctx.ui.notify(
+			killed.length > 0
+				? `网关已停止（深度扫描 ${killed.length} 个进程：${killed.join("、")}）`
+				: "深度扫描：未发现网关进程",
+			"info",
+		);
 		return;
 	}
-	const killed: number[] = [];
-	for (const pid of pids) {
-		try {
-			process.kill(pid);
-			killed.push(pid);
-		} catch {
-			// 已死或无权限，跳过
-		}
+	// 默认快路径（D2）：读锁 → 杀单 pid → 清锁（~1ms，无子进程派生）。
+	// 网关无 SIGTERM handler 不自清锁（Windows kill 即强杀），off 明确停了它 → 顺手清。
+	const lock = readLock();
+	if (!lock || !isProcessAlive(lock.pid)) {
+		if (lock) clearLock(); // 残留锁（pid 已死）：顺手清掉，保持磁盘与语义一致
+		ctx.ui.notify(
+			"网关未运行（如怀疑残留多实例，用 /feishu-gateway off --force 深度扫描）",
+			"info",
+		);
+		return;
 	}
-	ctx.ui.notify(
-		killed.length > 0
-			? `网关已停止（PID ${killed.join("、")}）`
-			: "网关进程已不存在",
-		"info",
-	);
+	try {
+		process.kill(lock.pid);
+		ctx.ui.notify(`网关已停止（PID ${lock.pid}）`, "info");
+	} catch {
+		ctx.ui.notify(`网关进程已不存在（PID ${lock.pid}，锁已清理）`, "info");
+	}
+	clearLock();
 }
 
 export function gatewayStatus(

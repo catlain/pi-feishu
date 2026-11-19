@@ -117,14 +117,14 @@ export const createFeishuExtension: ExtensionFactory = (pi) => {
 		description:
 			"管理飞书网关进程。子命令：\n" +
 				"  /feishu-gateway on        启动网关（需飞书凭证）\n" +
-				"  /feishu-gateway off       停止网关\n" +
+				"  /feishu-gateway off [--force]  停止网关（--force 深度扫描清理残留多实例）\n" +
 				"  /feishu-gateway status    查看运行状态/轮询间隔/follow 会话\n" +
 				"  /feishu-gateway interval <秒>  设轮询间隔（10~600，热生效、重启保持）",
 		handler: async (args: string, ctx: CommandCtx) => {
 			const trimmed = args.trim();
 			const [sub, ...rest] = trimmed.split(/\s+/);
 			if (sub === "on") gatewayOn(ctx, !!credentials);
-			else if (sub === "off") gatewayOff(ctx);
+			else if (sub === "off") gatewayOff(ctx, rest.includes("--force"));
 			else if (sub === "interval") gatewayInterval(ctx, rest[0] ?? "");
 			else gatewayStatus(ctx, config.chatId ? getChatClaims(config.chatId) : []);
 		},
