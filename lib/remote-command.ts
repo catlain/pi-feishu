@@ -141,11 +141,12 @@ export async function dispatchRemoteCommand(
 		return;
 	}
 
-	// 常规通道：sendUserMessage + expandPromptTemplates（pi 0.84.2+）
+	// 常规通道：sendUserMessage + expandPromptTemplates（pi 1.2.0+ 要求忙时显式 deliverAs；
+	// followUp = 会话忙时排队到当前 run 后执行，不打断；闲时直接触发新回合）
 	appendRemoteCmdTrace("dispatch-exec", { id: pending.id, name, via: "sendUserMessage" });
 	try {
 		state.notifyBridge?.startWindow();
-		await pi.sendUserMessage(full, { expandPromptTemplates: true } as never);
+		await pi.sendUserMessage(full, { expandPromptTemplates: true, deliverAs: "followUp" });
 		log(`[pi-feishu] 远程命令已执行: /${name}`);
 		replyReceipt(state, "✅ 已执行");
 	} catch (e) {

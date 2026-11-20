@@ -192,11 +192,11 @@ describe("dispatchRemoteCommand", () => {
 		expect(outbox[0]?.text).toContain("⏳");
 	});
 
-	it("空闲：sendUserMessage({expandPromptTemplates:true}) + ✅ 回执", async () => {
+	it("空闲：sendUserMessage({expandPromptTemplates:true, deliverAs:'followUp'}) + ✅ 回执", async () => {
 		const sendUserMessage = vi.fn().mockResolvedValue(undefined);
 		const { state, outbox } = makeState({ idle: true });
 		await dispatchRemoteCommand({ sendUserMessage } as never, state, cmdPending, log);
-		expect(sendUserMessage).toHaveBeenCalledWith("/journal today", { expandPromptTemplates: true });
+		expect(sendUserMessage).toHaveBeenCalledWith("/journal today", { expandPromptTemplates: true, deliverAs: "followUp" });
 		expect(outbox[0]?.text).toContain("✅");
 	});
 
