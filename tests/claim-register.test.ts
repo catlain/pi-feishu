@@ -14,8 +14,10 @@ import * as path from "node:path";
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "feishu-claim-reg-"));
 const claimPath = path.join(tmpDir, "claim.json");
 
+type ClaimModule = typeof import("../lib/claim");
+
 vi.mock("../lib/claim", async (importOriginal) => {
-	const mod = await importOriginal<typeof import("../lib/claim")>();
+	const mod = await importOriginal<ClaimModule>();
 	return {
 		...mod,
 		getChatClaims: (chatId: string) => mod.getChatClaims(chatId, claimPath),
