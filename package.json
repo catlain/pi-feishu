@@ -18,8 +18,8 @@
 		"vitest": "^3.0.0"
 	},
 	"peerDependencies": {
-		"@earendil-works/pi-coding-agent": ">=0.1.0",
-		"@earendil-works/pi-tui": ">=0.84.2"
+		"@earendil-works/pi-coding-agent": "*",
+		"@earendil-works/pi-tui": "*"
 	},
 	"peerDependenciesMeta": {
 		"@earendil-works/pi-coding-agent": {
